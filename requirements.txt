@@ -1,0 +1,572 @@
+"""
+main.py — Hybrid Recommendation System Dashboard
+AI Intern — Project 10
+
+Streamlit web app with:
+  • User selection & profile display
+  • Hybrid, Content-Only, and Collaborative-Only recommendations
+  • Adjustable alpha weighting
+  • Similar items explorer
+  • Model evaluation metrics
+  • Dark mode UI
+"""
+
+import streamlit as st
+import pandas as pd
+import numpy as np
+import os
+import time
+import plotly.graph_objects as go
+import plotly.express as px
+
+from model import HybridRecommender, ContentBasedFilter, CollaborativeFilter, precision_at_k, recall_at_k
+
+# ─────────────────────────────────────────────
+# PAGE CONFIG
+# ─────────────────────────────────────────────
+st.set_page_config(
+    page_title="Hybrid Recommendation System",
+    page_icon="🎬",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# ─────────────────────────────────────────────
+# DARK THEME CSS
+# ─────────────────────────────────────────────
+st.markdown("""
+<style>
+:root {
+    --bg:      #0A0E1A;
+    --card:    #111827;
+    --border:  rgba(99,179,237,0.2);
+    --accent1: #63B3ED;
+    --accent2: #68D391;
+    --accent3: #FC8181;
+    --accent4: #F6AD55;
+    --text:    #E2E8F0;
+    --muted:   #718096;
+}
+.stApp { background: var(--bg); color: var(--text); }
+section[data-testid="stSidebar"] {
+    background: #0D1117;
+    border-right: 1px solid var(--border);
+}
+.card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    margin: 8px 0;
+    transition: transform .2s, box-shadow .2s;
+}
+.card:hover { transform: translateY(-3px); box-shadow: 0 8px 30px rgba(99,179,237,.15); }
+.rec-rank {
+    font-size: 2rem; font-weight: 900;
+    background: linear-gradient(135deg, #63B3ED, #68D391);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.rec-title { font-size: 1.1rem; font-weight: 700; color: var(--text); }
+.rec-genre { font-size: .82rem; color: var(--muted); }
+.score-pill {
+    background: linear-gradient(135deg, #63B3ED22, #68D39122);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 12px;
+    font-size: .82rem;
+    font-weight: 700;
+    color: var(--accent2);
+}
+.method-badge {
+    background: #1A202C;
+    border-radius: 6px;
+    padding: 2px 9px;
+    font-size: .75rem;
+    color: var(--accent1);
+}
+.kpi { text-align: center; padding: 18px 10px; }
+.kpi-val {
+    font-size: 2.2rem; font-weight: 900;
+    background: linear-gradient(135deg, #63B3ED, #68D391);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.kpi-lbl { font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; }
+.section-hdr {
+    font-size: 1.35rem; font-weight: 700;
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--border);
+    margin: 1.2rem 0 .8rem;
+}
+#MainMenu, footer { visibility: hidden; }
+.stButton > button {
+    background: linear-gradient(135deg, #63B3ED, #68D391);
+    color: #0A0E1A; border: none; border-radius: 8px;
+    font-weight: 700; padding: .5rem 1.4rem;
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────
+# SESSION STATE
+# ─────────────────────────────────────────────
+for key in ["recommender", "ratings_df", "items_df", "users_df", "eval_metrics"]:
+    if key not in st.session_state:
+        st.session_state[key] = None
+
+
+# ─────────────────────────────────────────────
+# SIDEBAR
+# ─────────────────────────────────────────────
+with st.sidebar:
+    st.image("https://img.icons8.com/fluency/96/movie-projector.png", width=68)
+    st.markdown("## 🎬 HybridRec")
+    st.markdown("---")
+
+    st.markdown("### ⚙️ Model Settings")
+    alpha = st.slider(
+        "Collaborative Weight (α)",
+        min_value=0.0, max_value=1.0, value=0.7, step=0.05,
+        help="α = 1.0 → pure collaborative | α = 0.0 → pure content"
+    )
+    st.caption(f"Content weight: {round(1-alpha, 2)} | Collab weight: {alpha}")
+
+    top_n = st.slider("Top-N Recommendations", 3, 10, 5)
+
+    train_btn = st.button("🚀 Train Hybrid Model", use_container_width=True)
+
+    st.markdown("---")
+    st.markdown("### 📡 Navigation")
+    page = st.radio("Go to", [
+        "🏠 Home",
+        "🎯 Get Recommendations",
+        "🔍 Similar Items",
+        "📊 Model Evaluation",
+        "👤 User Profile",
+        "📈 Score Breakdown",
+    ])
+
+    st.markdown("---")
+    st.caption("AI Intern — Project 10 | Hybrid Rec System")
+
+
+# ─────────────────────────────────────────────
+# HEADER
+# ─────────────────────────────────────────────
+st.markdown("""
+<h1 style='text-align:center;font-size:2.5rem;font-weight:900;
+           background:linear-gradient(135deg,#63B3ED,#68D391);
+           -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+           margin-bottom:0;'>
+    🎬 Hybrid Recommendation System
+</h1>
+<p style='text-align:center;color:#718096;font-size:1rem;margin-top:4px;'>
+    Content-Based + Collaborative Filtering — AI Intern Project 10
+</p>
+""", unsafe_allow_html=True)
+st.markdown("<hr>", unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────
+# TRAIN
+# ─────────────────────────────────────────────
+DATA_DIR = "data"
+
+if train_btn or st.session_state.recommender is None:
+    with st.spinner("⏳ Training hybrid model…"):
+        ratings_df = pd.read_csv(os.path.join(DATA_DIR, "ratings.csv"))
+        items_df   = pd.read_csv(os.path.join(DATA_DIR, "items.csv"))
+        users_df   = pd.read_csv(os.path.join(DATA_DIR, "users.csv"))
+
+        rec = HybridRecommender(alpha=alpha)
+        rec.fit(ratings_df, items_df, users_df)
+
+        # Save model
+        rec.save("models/hybrid_model.pkl")
+
+        # Evaluate
+        eval_metrics = rec.evaluate()
+        eval_metrics["Precision@5"] = precision_at_k(rec, k=5)
+        eval_metrics["Recall@5"]    = recall_at_k(rec, k=5)
+
+        st.session_state.recommender  = rec
+        st.session_state.ratings_df   = ratings_df
+        st.session_state.items_df     = items_df
+        st.session_state.users_df     = users_df
+        st.session_state.eval_metrics = eval_metrics
+
+    st.success("✅ Hybrid model trained & saved!")
+    time.sleep(0.4)
+    st.rerun()
+
+# Guard
+if st.session_state.recommender is None:
+    st.info("👈 Click **Train Hybrid Model** to get started.")
+    st.stop()
+
+rec        = st.session_state.recommender
+ratings_df = st.session_state.ratings_df
+items_df   = st.session_state.items_df
+users_df   = st.session_state.users_df
+eval_m     = st.session_state.eval_metrics
+all_users  = sorted(ratings_df["user_id"].unique().tolist())
+
+
+# ─────────────────────────────────────────────
+# HELPERS
+# ─────────────────────────────────────────────
+
+def score_bar(score: float, max_score: float = 5.0, color: str = "#63B3ED") -> str:
+    pct = int((score / max_score) * 100)
+    return f"""
+    <div style='background:#111827;border-radius:8px;height:8px;margin-top:4px;'>
+        <div style='background:{color};width:{pct}%;height:8px;border-radius:8px;'></div>
+    </div>"""
+
+
+def render_rec_cards(recs: list):
+    for i, r in enumerate(recs, 1):
+        score = r.get("score", 0)
+        st.markdown(f"""
+        <div class='card'>
+            <div style='display:flex;align-items:center;gap:16px;'>
+                <div class='rec-rank'>#{i}</div>
+                <div style='flex:1;'>
+                    <div class='rec-title'>{r['title']}</div>
+                    <div class='rec-genre'>{r.get('genre','')}</div>
+                    {score_bar(score)}
+                </div>
+                <div>
+                    <span class='score-pill'>⭐ {score:.2f}</span><br>
+                    <span class='method-badge' style='margin-top:6px;display:inline-block;'>
+                        {r.get('method','hybrid')}
+                    </span>
+                </div>
+            </div>
+        </div>""", unsafe_allow_html=True)
+
+
+# ═══════════════════════════════════════════════
+# PAGE: HOME
+# ═══════════════════════════════════════════════
+if page == "🏠 Home":
+    st.markdown("<div class='section-hdr'>📊 System Overview</div>", unsafe_allow_html=True)
+    c1, c2, c3, c4 = st.columns(4)
+    kpis = [
+        ("Users",      len(all_users)),
+        ("Items",      len(items_df)),
+        ("Ratings",    len(ratings_df)),
+        ("α Weight",   f"{alpha:.0%}"),
+    ]
+    for col, (lbl, val) in zip([c1, c2, c3, c4], kpis):
+        with col:
+            st.markdown(f"""
+            <div class='card kpi'>
+                <div class='kpi-val'>{val}</div>
+                <div class='kpi-lbl'>{lbl}</div>
+            </div>""", unsafe_allow_html=True)
+
+    st.markdown("<div class='section-hdr'>🏗️ Architecture</div>", unsafe_allow_html=True)
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.markdown("""
+        <div class='card'>
+            <h4 style='color:#63B3ED;'>📄 Content-Based</h4>
+            <p style='color:#718096;font-size:.9rem;'>
+            TF-IDF vectorization on item features (genre, description, cast, director).
+            Cosine similarity to find similar items based on metadata.
+            </p>
+        </div>""", unsafe_allow_html=True)
+    with col2:
+        st.markdown("""
+        <div class='card'>
+            <h4 style='color:#68D391;'>👥 Collaborative</h4>
+            <p style='color:#718096;font-size:.9rem;'>
+            SVD matrix factorization on user-item rating matrix.
+            Learns latent factors to predict user preferences from behavior.
+            </p>
+        </div>""", unsafe_allow_html=True)
+    with col3:
+        st.markdown("""
+        <div class='card'>
+            <h4 style='color:#F6AD55;'>🔀 Hybrid Fusion</h4>
+            <p style='color:#718096;font-size:.9rem;'>
+            Weighted combination: α × collab + (1−α) × content.
+            Handles cold-start with popularity fallback.
+            </p>
+        </div>""", unsafe_allow_html=True)
+
+    st.markdown("<div class='section-hdr'>📦 Dataset Snapshot</div>", unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    with c1:
+        st.caption("Items")
+        st.dataframe(items_df[["item_id","title","genre","year"]].head(10), use_container_width=True)
+    with c2:
+        st.caption("Ratings Distribution")
+        rating_counts = ratings_df["rating"].value_counts().sort_index()
+        fig = px.bar(
+            x=rating_counts.index, y=rating_counts.values,
+            labels={"x":"Rating","y":"Count"},
+            color=rating_counts.values,
+            color_continuous_scale="teal",
+            title="Rating Distribution"
+        )
+        fig.update_layout(
+            plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
+            font=dict(color='white'), showlegend=False
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+
+# ═══════════════════════════════════════════════
+# PAGE: GET RECOMMENDATIONS
+# ═══════════════════════════════════════════════
+elif page == "🎯 Get Recommendations":
+    st.markdown("<div class='section-hdr'>🎯 Personalized Recommendations</div>", unsafe_allow_html=True)
+
+    user_id = st.selectbox("Select User ID", all_users)
+
+    tab1, tab2, tab3 = st.tabs(["🔀 Hybrid", "📄 Content-Only", "👥 Collab-Only"])
+
+    with tab1:
+        recs = rec.recommend(user_id, top_n=top_n)
+        st.caption(f"Top-{top_n} hybrid recommendations (α={alpha})")
+        render_rec_cards(recs)
+
+    with tab2:
+        recs_c = rec.recommend_content_only(user_id, top_n=top_n)
+        st.caption("Based purely on item features (TF-IDF cosine similarity)")
+        render_rec_cards(recs_c)
+
+    with tab3:
+        recs_cf = rec.recommend_collab_only(user_id, top_n=top_n)
+        st.caption("Based purely on SVD collaborative filtering")
+        render_rec_cards(recs_cf)
+
+    # User's past ratings
+    st.markdown("<div class='section-hdr'>⭐ This User's Ratings</div>", unsafe_allow_html=True)
+    user_ratings = ratings_df[ratings_df["user_id"] == user_id].merge(
+        items_df[["item_id","title","genre"]], on="item_id"
+    ).sort_values("rating", ascending=False)
+    st.dataframe(user_ratings[["title","genre","rating"]], use_container_width=True)
+
+
+# ═══════════════════════════════════════════════
+# PAGE: SIMILAR ITEMS
+# ═══════════════════════════════════════════════
+elif page == "🔍 Similar Items":
+    st.markdown("<div class='section-hdr'>🔍 Content-Based Similar Items</div>", unsafe_allow_html=True)
+    item_titles = dict(zip(items_df["item_id"], items_df["title"]))
+    selected_title = st.selectbox("Select a Movie", items_df["title"].tolist())
+    item_row = items_df[items_df["title"] == selected_title].iloc[0]
+    item_id  = item_row["item_id"]
+
+    st.markdown(f"""
+    <div class='card'>
+        <b style='color:#63B3ED;font-size:1.1rem;'>{item_row['title']}</b><br>
+        <span style='color:#718096;'>{item_row['genre']} · {item_row['year']} · {item_row['director']}</span><br>
+        <span style='font-size:.9rem;color:#A0AEC0;'>{item_row['description']}</span>
+    </div>""", unsafe_allow_html=True)
+
+    similar = rec.cbf.get_similar_items(item_id, top_n=top_n)
+    st.markdown("<div class='section-hdr'>📋 Most Similar Items</div>", unsafe_allow_html=True)
+
+    sim_data = []
+    for sim_id, sim_score in similar:
+        info = items_df[items_df["item_id"] == sim_id].iloc[0]
+        sim_data.append({
+            "Title":      info["title"],
+            "Genre":      info["genre"],
+            "Year":       info["year"],
+            "Similarity": f"{sim_score:.4f}",
+        })
+
+    sim_df = pd.DataFrame(sim_data)
+    st.dataframe(sim_df, use_container_width=True)
+
+    # Similarity bar chart
+    fig = px.bar(
+        sim_df, x="Title", y=[float(s) for s in sim_df["Similarity"]],
+        color=[float(s) for s in sim_df["Similarity"]],
+        color_continuous_scale="teal",
+        title=f"Similarity Scores for '{selected_title}'",
+        labels={"y":"Cosine Similarity","color":"Score"},
+    )
+    fig.update_layout(
+        plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
+        font=dict(color='white'),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+
+# ═══════════════════════════════════════════════
+# PAGE: MODEL EVALUATION
+# ═══════════════════════════════════════════════
+elif page == "📊 Model Evaluation":
+    st.markdown("<div class='section-hdr'>📊 Model Evaluation Metrics</div>", unsafe_allow_html=True)
+
+    c1, c2, c3, c4 = st.columns(4)
+    kpis = [
+        ("RMSE",         eval_m.get("RMSE", "N/A")),
+        ("MAE",          eval_m.get("MAE",  "N/A")),
+        ("Precision@5",  eval_m.get("Precision@5", "N/A")),
+        ("Recall@5",     eval_m.get("Recall@5",    "N/A")),
+    ]
+    for col, (lbl, val) in zip([c1, c2, c3, c4], kpis):
+        with col:
+            st.markdown(f"""
+            <div class='card kpi'>
+                <div class='kpi-val'>{val}</div>
+                <div class='kpi-lbl'>{lbl}</div>
+            </div>""", unsafe_allow_html=True)
+
+    # Ratings heatmap user × item
+    st.markdown("<div class='section-hdr'>🌡️ User–Item Rating Matrix</div>", unsafe_allow_html=True)
+    pivot = ratings_df.pivot_table(
+        index="user_id", columns="item_id", values="rating"
+    ).fillna(0)
+    item_id_to_title = dict(zip(items_df["item_id"], items_df["title"]))
+    pivot.columns = [item_id_to_title.get(c, str(c)) for c in pivot.columns]
+
+    fig = px.imshow(
+        pivot,
+        color_continuous_scale="Blues",
+        title="User–Item Rating Heatmap (0 = not rated)",
+        labels=dict(color="Rating"),
+    )
+    fig.update_layout(
+        plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
+        font=dict(color='white'), title_font_size=16,
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+    # Per-user top recommended score
+    st.markdown("<div class='section-hdr'>📈 Top Hybrid Score per User</div>", unsafe_allow_html=True)
+    top_scores = []
+    for uid in all_users[:15]:
+        recs_u = rec.recommend(uid, top_n=1)
+        if recs_u:
+            top_scores.append({"User": f"User {uid}", "Score": recs_u[0]["score"]})
+    ts_df = pd.DataFrame(top_scores)
+    fig2 = px.bar(
+        ts_df, x="User", y="Score",
+        color="Score", color_continuous_scale="teal",
+        title="Best Recommendation Score per User",
+    )
+    fig2.update_layout(
+        plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
+        font=dict(color='white'),
+    )
+    st.plotly_chart(fig2, use_container_width=True)
+
+
+# ═══════════════════════════════════════════════
+# PAGE: USER PROFILE
+# ═══════════════════════════════════════════════
+elif page == "👤 User Profile":
+    st.markdown("<div class='section-hdr'>👤 User Profile Explorer</div>", unsafe_allow_html=True)
+    user_id = st.selectbox("Select User", all_users)
+
+    user_row = users_df[users_df["user_id"] == user_id].iloc[0] if users_df is not None else None
+    if user_row is not None:
+        c1, c2 = st.columns([1, 2])
+        with c1:
+            st.markdown(f"""
+            <div class='card'>
+                <div style='font-size:3rem;text-align:center;'>👤</div>
+                <h3 style='text-align:center;color:#63B3ED;'>User {user_id}</h3>
+                <p style='color:#718096;font-size:.9rem;text-align:center;'>
+                    {user_row['occupation'].title()} · Age {user_row['age']}<br>
+                    🎭 {user_row['preferred_genres']}
+                </p>
+            </div>""", unsafe_allow_html=True)
+        with c2:
+            user_ratings = ratings_df[ratings_df["user_id"] == user_id].merge(
+                items_df[["item_id","title","genre"]], on="item_id"
+            ).sort_values("rating", ascending=False)
+            fig = px.bar(
+                user_ratings, x="title", y="rating",
+                color="rating", color_continuous_scale="teal",
+                title=f"Ratings by User {user_id}",
+            )
+            fig.update_layout(
+                plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
+                font=dict(color='white'), xaxis_title="", yaxis_range=[0,5.5],
+            )
+            st.plotly_chart(fig, use_container_width=True)
+
+    st.markdown("<div class='section-hdr'>🎯 Hybrid Recommendations</div>", unsafe_allow_html=True)
+    recs = rec.recommend(user_id, top_n=top_n)
+    render_rec_cards(recs)
+
+
+# ═══════════════════════════════════════════════
+# PAGE: SCORE BREAKDOWN
+# ═══════════════════════════════════════════════
+elif page == "📈 Score Breakdown":
+    st.markdown("<div class='section-hdr'>📈 Hybrid Score Breakdown</div>", unsafe_allow_html=True)
+    st.markdown("See how collaborative vs content scores contribute to the final hybrid score.")
+
+    user_id = st.selectbox("Select User", all_users)
+    item_titles_list = items_df["title"].tolist()
+    sel_title = st.selectbox("Select Item", item_titles_list)
+    sel_item_id = int(items_df[items_df["title"] == sel_title]["item_id"].values[0])
+
+    collab_s  = rec.cf.predict(user_id, sel_item_id)
+    content_s = rec.cbf.get_score(sel_item_id) * 5.0
+    hybrid_s  = rec.hybrid_score(user_id, sel_item_id)
+
+    c1, c2, c3 = st.columns(3)
+    for col, (lbl, val, color) in zip([c1, c2, c3], [
+        ("Collaborative", collab_s, "#63B3ED"),
+        ("Content",       content_s, "#68D391"),
+        ("Hybrid Final",  hybrid_s, "#F6AD55"),
+    ]):
+        with col:
+            st.markdown(f"""
+            <div class='card kpi'>
+                <div class='kpi-val' style='color:{color};-webkit-text-fill-color:{color};'>
+                    {val:.3f}
+                </div>
+                <div class='kpi-lbl'>{lbl}</div>
+            </div>""", unsafe_allow_html=True)
+
+    # Breakdown radar
+    fig = go.Figure(go.Bar(
+        x=["Collaborative", "Content-Based", "Hybrid (Final)"],
+        y=[collab_s, content_s, hybrid_s],
+        marker_color=["#63B3ED", "#68D391", "#F6AD55"],
+        text=[f"{v:.3f}" for v in [collab_s, content_s, hybrid_s]],
+        textposition="outside",
+    ))
+    fig.update_layout(
+        title=f"Score Breakdown: User {user_id} × {sel_title}",
+        yaxis=dict(range=[0, 5.5]),
+        plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
+        font=dict(color='white'),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+    # Alpha sensitivity
+    st.markdown("<div class='section-hdr'>🎛️ Alpha Sensitivity</div>", unsafe_allow_html=True)
+    alphas = np.arange(0.0, 1.05, 0.1)
+    hybrid_scores = [
+        round(a * collab_s + (1-a) * content_s, 4)
+        for a in alphas
+    ]
+    fig2 = go.Figure(go.Scatter(
+        x=[f"{a:.1f}" for a in alphas], y=hybrid_scores,
+        mode="lines+markers",
+        line=dict(color="#F6AD55", width=3),
+        marker=dict(size=8),
+    ))
+    fig2.add_vline(x=f"{alpha:.1f}", line_dash="dash", line_color="#FC8181",
+                   annotation_text=f"Current α={alpha}", annotation_font_color="#FC8181")
+    fig2.update_layout(
+        title="Hybrid Score vs Alpha",
+        xaxis_title="Alpha (Collaborative Weight)",
+        yaxis_title="Hybrid Score",
+        plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
+        font=dict(color='white'),
+    )
+    st.plotly_chart(fig2, use_container_width=True)

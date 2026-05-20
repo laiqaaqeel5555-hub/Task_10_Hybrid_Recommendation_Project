@@ -1,0 +1,148 @@
+# 🎬 Hybrid Recommendation System
+
+> **AI Intern — Project 10** | Content-Based + Collaborative Filtering
+
+[![Python](https://img.shields.io/badge/Python-3.9%2B-blue?logo=python)](https://python.org)
+[![Streamlit](https://img.shields.io/badge/Streamlit-1.32%2B-red?logo=streamlit)](https://streamlit.io)
+[![scikit-surprise](https://img.shields.io/badge/Surprise-1.1.3-green)](https://surpriselib.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+---
+
+## 📌 Objective
+
+Build a **Hybrid Recommendation System** that combines:
+- 📄 **Content-Based Filtering** — item features (genre, description, cast, director)
+- 👥 **Collaborative Filtering** — user behavior and ratings (SVD)
+- 🔀 **Hybrid Fusion** — weighted blend with adjustable alpha
+
+---
+
+## 🚀 Features
+
+| Feature | Description |
+|---|---|
+| 🏠 Home | System overview, architecture, dataset snapshot |
+| 🎯 Get Recommendations | Hybrid / Content / Collab recommendations per user |
+| 🔍 Similar Items | Content-based similarity explorer |
+| 📊 Model Evaluation | RMSE, MAE, Precision@K, Recall@K + heatmaps |
+| 👤 User Profile | Per-user rating history + personalized recs |
+| 📈 Score Breakdown | Collab vs content vs hybrid score + alpha sensitivity |
+| 🌙 Dark Mode | Full custom dark theme |
+| 🧊 Cold-Start | Popularity-based fallback for new users |
+| ⚖️ Adjustable α | Slider to tune collaborative vs content weight |
+| 💾 Model Persistence | Trained model saved as .pkl for reuse |
+
+---
+
+## 🏗️ Architecture
+
+```
+User Request
+     │
+     ├─── Content-Based Filter ────► TF-IDF (genre + desc + cast + director)
+     │                                └─► Cosine Similarity Matrix
+     │
+     ├─── Collaborative Filter ────► SVD Matrix Factorization
+     │                                └─► Predicted Rating (1–5)
+     │
+     └─── Hybrid Fusion ───────────► α × collab + (1−α) × content
+                                      └─► Top-N Recommendations
+```
+
+---
+
+## 📁 Folder Structure
+
+```
+Hybrid_Recommendation_Project/
+├── main.py              ← Streamlit dashboard (6-page app)
+├── model.py             ← Recommendation engine (CBF + CF + Hybrid)
+├── data/
+│   ├── ratings.csv      ← User-item ratings (user_id, item_id, rating)
+│   ├── items.csv        ← Item metadata (title, genre, description…)
+│   └── users.csv        ← User profiles (age, gender, preferences)
+├── models/
+│   └── hybrid_model.pkl ← Auto-saved trained model
+├── requirements.txt
+└── README.md
+```
+
+---
+
+## ⚙️ Setup & Run
+
+### 1. Clone
+```bash
+git clone https://github.com/YOUR_USERNAME/Hybrid_Recommendation_Project.git
+cd Hybrid_Recommendation_Project
+```
+
+### 2. Install
+```bash
+pip install -r requirements.txt
+```
+
+### 3. Run
+```bash
+streamlit run main.py
+```
+
+Opens at **http://localhost:8501** 🎉
+
+---
+
+## 🤖 Models Used
+
+### Content-Based Filtering
+- TF-IDF vectorization on `genre + description + director + cast`
+- Cosine similarity matrix
+- Aggregated score from user's liked items
+
+### Collaborative Filtering
+- **SVD** (Singular Value Decomposition) via `scikit-surprise`
+- Trained on user-item rating matrix
+- Falls back to sklearn `TruncatedSVD` if Surprise not installed
+
+### Hybrid Fusion
+```python
+final_score = alpha * collab_score + (1 - alpha) * content_score
+# Default: alpha = 0.7 (70% collaborative, 30% content)
+```
+
+---
+
+## 📊 Evaluation Metrics
+
+| Metric | Description |
+|---|---|
+| RMSE | Root Mean Square Error on held-out ratings |
+| MAE | Mean Absolute Error on held-out ratings |
+| Precision@K | Fraction of top-K recs that are relevant |
+| Recall@K | Fraction of relevant items in top-K recs |
+
+---
+
+## 🔥 Bonus Features Implemented
+
+- ✅ Adjustable weighting (α slider: 70% collab / 30% content default)
+- ✅ User profile-based recommendations
+- ✅ Cold-start problem handled (popularity fallback)
+- ✅ Streamlit web app interface
+- ✅ Trained model saved for reuse (.pkl)
+- ✅ Evaluated using RMSE, MAE, Precision@K, Recall@K
+
+---
+
+## 🛠️ Tech Stack
+
+- **Python 3.9+**
+- **Streamlit** — interactive web dashboard
+- **scikit-surprise** — SVD collaborative filtering
+- **scikit-learn** — TF-IDF, cosine similarity
+- **Plotly** — interactive visualizations
+- **pandas / numpy** — data processing
+
+---
+
+*Built for AI Intern Project 10 — Hybrid Recommendation System*

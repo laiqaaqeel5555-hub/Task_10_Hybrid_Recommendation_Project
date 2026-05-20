@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+venv/
+.venv/
+models/*.pkl
+.streamlit/secrets.toml
+*.egg-info/
+.DS_Store
+dist/
+build/
